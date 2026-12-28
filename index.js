@@ -7,6 +7,7 @@ const { toNodeHandler } = require("better-auth/node");
 const { connectDb, isDbConnected } = require("./src/db");
 const { auth } = require("./src/auth");
 const { issueToken } = require("./src/middleware/auth");
+const serviceRoutes = require("./src/routes/services");
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
@@ -32,6 +33,10 @@ app.use("/api/auth", toNodeHandler(auth));
 
 // JSON body parser for the rest of the API.
 app.use(express.json({ limit: "1mb" }));
+
+// API routes.
+app.use("/api/services", serviceRoutes.router);
+app.use("/api/vendor", serviceRoutes.vendorRouter);
 
 // Health check — must work even without MongoDB.
 // Reports "degraded" instead of crashing when the database is down.
