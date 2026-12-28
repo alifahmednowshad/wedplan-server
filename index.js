@@ -10,6 +10,8 @@ const { issueToken } = require("./src/middleware/auth");
 const serviceRoutes = require("./src/routes/services");
 const bookingRoutes = require("./src/routes/bookings");
 const adminRoutes = require("./src/routes/admin");
+const profileRoutes = require("./src/routes/profile");
+const statsRoutes = require("./src/routes/stats");
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
@@ -42,6 +44,8 @@ app.use("/api/vendor", serviceRoutes.vendorRouter);
 app.use("/api/bookings", bookingRoutes.router);
 app.use("/api/vendor", bookingRoutes.vendorRouter);
 app.use("/api/admin", adminRoutes);
+app.use("/api/profile", profileRoutes);
+app.use("/api", statsRoutes);
 
 // Health check — must work even without MongoDB.
 // Reports "degraded" instead of crashing when the database is down.
