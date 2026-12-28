@@ -1,0 +1,57 @@
+require("dotenv").config();
+
+const express = require("express");
+const cors = require("cors");
+
+const { connectDb, isDbConnected } = require("./src/db");
+
+const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
+const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
+
+const app = express();
+
+// CORS: allow the client origin, with credentials (cookies) for Better Auth.
+app.use(
+  cors({
+    origin: CLIENT_URL,
+    credentials: true,
+  }),
+);
+
+// Health check — must work even without MongoDB.
+// Reports "degraded" instead of crashing when the database is down.
+app.get("/api/health", (req, res) => {
+  const dbOk = isDbConnected();
+  res.status(200).json({
+    status: dbOk ? "ok" : "degraded",
+    db: dbOk ? "connected" : "disconnected",
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// 404 for unknown API routes.
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "Not found", message: "API route does not exist." });
+});
+
+// Central error handler.
+app.use((err, req, res, next) => {
+  console.error("[error]", err);
+  const status = err.status || 500;
+  res.status(status).json({
+    error: status >= 500 ? "Internal server error" : err.message,
+    message: err.message || "Something went wrong.",
+  });
+});
+
+// Try to connect to MongoDB in the background; the server starts
+// regardless so /api/health can report the real state.
+connectDb().catch((err) => {
+  console.error("[db] Initial connection attempt failed:", err.message);
+});
+
+app.listen(PORT, () => {
+  console.log(`[server] WedPlan API listening on http://localhost:${PORT}`);
+  console.log(`[server] Client origin allowed: ${CLIENT_URL}`);
+});
