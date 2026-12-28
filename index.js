@@ -13,6 +13,7 @@ const adminRoutes = require("./src/routes/admin");
 const profileRoutes = require("./src/routes/profile");
 const statsRoutes = require("./src/routes/stats");
 const paymentRoutes = require("./src/routes/payments");
+const webhookRoutes = require("./src/routes/webhook");
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
@@ -26,6 +27,10 @@ app.use(
     credentials: true,
   }),
 );
+
+// Stripe webhook — mounted BEFORE express.json() with a raw body parser,
+// because Stripe's signature verification needs the untouched raw body.
+app.use("/api/webhooks", webhookRoutes);
 
 // Exchange a Better Auth session for a JWT. Registered BEFORE the
 // Better Auth catch-all mount so /api/auth/token is not swallowed by it.
