@@ -2,8 +2,10 @@ require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
+const { toNodeHandler } = require("better-auth/node");
 
 const { connectDb, isDbConnected } = require("./src/db");
+const { auth } = require("./src/auth");
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
@@ -17,6 +19,14 @@ app.use(
     credentials: true,
   }),
 );
+
+// Better Auth handler — mounted BEFORE express.json() so it can read the
+// raw request body itself. Handles /api/auth/sign-up, /sign-in, /sign-out,
+// /session, /callback/google, etc.
+app.use("/api/auth", toNodeHandler(auth));
+
+// JSON body parser for the rest of the API.
+app.use(express.json({ limit: "1mb" }));
 
 // Health check — must work even without MongoDB.
 // Reports "degraded" instead of crashing when the database is down.
