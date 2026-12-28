@@ -6,6 +6,7 @@ const { toNodeHandler } = require("better-auth/node");
 
 const { connectDb, isDbConnected } = require("./src/db");
 const { auth } = require("./src/auth");
+const { issueToken } = require("./src/middleware/auth");
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
@@ -19,6 +20,10 @@ app.use(
     credentials: true,
   }),
 );
+
+// Exchange a Better Auth session for a JWT. Registered BEFORE the
+// Better Auth catch-all mount so /api/auth/token is not swallowed by it.
+app.post("/api/auth/token", issueToken);
 
 // Better Auth handler — mounted BEFORE express.json() so it can read the
 // raw request body itself. Handles /api/auth/sign-up, /sign-in, /sign-out,
