@@ -1,12 +1,14 @@
 {
   "name": "wedplan-server",
   "version": "1.0.0",
-  "description": "WedPlan server \u2014 wedding planning platform API (Express 5 + MongoDB + Better Auth + Stripe)",
-  "main": "index.js",
+  "description": "WedPlan server — wedding planning platform API (Express 5 + TypeScript + MongoDB + Better Auth + Stripe)",
+  "main": "dist/src/index.js",
   "scripts": {
-    "start": "node index.js",
-    "dev": "node --watch index.js",
-    "seed": "node scripts/seed.js"
+    "build": "tsc",
+    "start": "node dist/src/index.js",
+    "dev": "tsx watch src/index.ts",
+    "seed": "tsx scripts/seed.ts",
+    "promote": "tsx scripts/promote.ts"
   },
   "keywords": [],
   "type": "commonjs",
@@ -20,6 +22,12 @@
     "stripe": "^23.4.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^20.19.43",
+    "nodemon": "^3.1.14",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3"
   }
 }
