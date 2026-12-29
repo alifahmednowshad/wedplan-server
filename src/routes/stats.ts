@@ -1,11 +1,12 @@
-const express = require("express");
+import express, { type NextFunction, type Request, type Response } from "express";
 
-const { getCollection, isDbConnected } = require("../db");
-const { verifyJWT, requireRole } = require("../middleware/auth");
+import { getCollection, isDbConnected } from "../db";
+import { verifyJWT, requireRole } from "../middleware/auth";
+import type { BookingDoc, ServiceDoc } from "../types";
 
 const router = express.Router();
 
-function requireDb(req, res) {
+function requireDb(req: Request, res: Response): boolean {
   if (!isDbConnected()) {
     res.status(503).json({
       error: "Database unavailable",
@@ -25,11 +26,15 @@ router.get(
   "/vendor/stats",
   verifyJWT,
   requireRole("vendor"),
-  async (req, res, next) => {
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!requireDb(req, res)) return;
-      const services = getCollection("services");
-      const bookings = getCollection("bookings");
+      if (!req.user) {
+        res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+        return;
+      }
+      const services = getCollection<ServiceDoc>("services");
+      const bookings = getCollection<BookingDoc>("bookings");
       const [totalServices, activeServices, pendingBookings, acceptedBookings] =
         await Promise.all([
           services.countDocuments({ vendorId: req.user.id }),
@@ -62,10 +67,14 @@ router.get(
   "/customer/stats",
   verifyJWT,
   requireRole("customer"),
-  async (req, res, next) => {
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!requireDb(req, res)) return;
-      const bookings = getCollection("bookings");
+      if (!req.user) {
+        res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+        return;
+      }
+      const bookings = getCollection<BookingDoc>("bookings");
       const [totalBookings, pendingBookings, acceptedBookings, cancelledBookings] =
         await Promise.all([
           bookings.countDocuments({ customerId: req.user.id }),
@@ -80,4 +89,4 @@ router.get(
   },
 );
 
-module.exports = router;
+export default router;

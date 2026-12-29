@@ -1,15 +1,16 @@
-const express = require("express");
+import express, { type NextFunction, type Request, type Response } from "express";
 
-const { getCollection, isDbConnected } = require("../db");
-const { verifyJWT, requireRole } = require("../middleware/auth");
-const { toObjectId, normalizeDate } = require("../utils");
+import { getCollection, isDbConnected } from "../db";
+import { verifyJWT, requireRole } from "../middleware/auth";
+import { toObjectId, normalizeDate } from "../utils";
+import type { BookingDoc, BookingStatus, ServiceDoc } from "../types";
 
 const router = express.Router();
 const vendorRouter = express.Router();
 
-const ACTIVE_BOOKING_STATUSES = ["pending", "accepted"];
+const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ["pending", "accepted"];
 
-function requireDb(req, res) {
+function requireDb(req: Request, res: Response): boolean {
   if (!isDbConnected()) {
     res.status(503).json({
       error: "Database unavailable",
@@ -20,9 +21,9 @@ function requireDb(req, res) {
   return true;
 }
 
-function presentBooking(booking, service) {
+function presentBooking(booking: BookingDoc, service: ServiceDoc | null): Record<string, unknown> {
   return {
-    _id: booking._id.toString(),
+    _id: booking._id ? booking._id.toString() : "",
     serviceId: booking.serviceId,
     vendorId: booking.vendorId,
     customerId: booking.customerId,
@@ -45,10 +46,10 @@ function presentBooking(booking, service) {
   };
 }
 
-async function attachService(booking) {
-  const service = await getCollection("services").findOne({
-    _id: toObjectId(booking.serviceId),
-  });
+async function attachService(booking: BookingDoc): Promise<Record<string, unknown>> {
+  const serviceId = toObjectId(booking.serviceId);
+  if (!serviceId) return presentBooking(booking, null);
+  const service = await getCollection<ServiceDoc>("services").findOne({ _id: serviceId });
   return presentBooking(booking, service);
 }
 
@@ -60,52 +61,67 @@ async function attachService(booking) {
  * (pending/accepted) booking per service + date — duplicates get 409.
  * vendorId always comes from the service, never from the client.
  */
-router.post("/", verifyJWT, requireRole("customer"), async (req, res, next) => {
+router.post("/", verifyJWT, requireRole("customer"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
-    const { serviceId, eventDate, eventLocation, message } = req.body || {};
+    if (!req.user) {
+      res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const serviceId = body.serviceId as string | undefined;
+    const eventDate = body.eventDate as string | undefined;
+    const eventLocation = body.eventLocation as string | undefined;
+    const message = body.message as string | undefined;
 
     const serviceObjectId = toObjectId(serviceId);
     if (!serviceObjectId) {
-      return res.status(400).json({ error: "Validation error", message: "serviceId is required and must be a valid id." });
+      res.status(400).json({ error: "Validation error", message: "serviceId is required and must be a valid id." });
+      return;
     }
     const normalizedDate = normalizeDate(eventDate);
     if (!normalizedDate) {
-      return res.status(400).json({ error: "Validation error", message: "eventDate is required (YYYY-MM-DD)." });
+      res.status(400).json({ error: "Validation error", message: "eventDate is required (YYYY-MM-DD)." });
+      return;
     }
     if (!eventLocation || typeof eventLocation !== "string" || !eventLocation.trim()) {
-      return res.status(400).json({ error: "Validation error", message: "eventLocation is required." });
+      res.status(400).json({ error: "Validation error", message: "eventLocation is required." });
+      return;
     }
     if (message !== undefined && typeof message !== "string") {
-      return res.status(400).json({ error: "Validation error", message: "message must be a string." });
+      res.status(400).json({ error: "Validation error", message: "message must be a string." });
+      return;
     }
 
-    const service = await getCollection("services").findOne({ _id: serviceObjectId });
+    const service = await getCollection<ServiceDoc>("services").findOne({ _id: serviceObjectId });
     if (!service || service.status !== "approved" || !service.isActive) {
-      return res.status(404).json({ error: "Not found", message: "Service is not available for booking." });
+      res.status(404).json({ error: "Not found", message: "Service is not available for booking." });
+      return;
     }
     if (service.vendorId === req.user.id) {
-      return res.status(403).json({
+      res.status(403).json({
         error: "Forbidden",
         message: "You cannot book your own service.",
       });
+      return;
     }
 
-    const duplicate = await getCollection("bookings").findOne({
-      serviceId: service._id.toString(),
+    const duplicate = await getCollection<BookingDoc>("bookings").findOne({
+      serviceId: service._id ? service._id.toString() : "",
       eventDate: normalizedDate,
       status: { $in: ACTIVE_BOOKING_STATUSES },
     });
     if (duplicate) {
-      return res.status(409).json({
+      res.status(409).json({
         error: "Conflict",
         message: "This service already has an active booking on that date.",
       });
+      return;
     }
 
     const now = new Date();
-    const doc = {
-      serviceId: service._id.toString(),
+    const doc: BookingDoc = {
+      serviceId: service._id ? service._id.toString() : "",
       vendorId: service.vendorId,
       customerId: req.user.id,
       customerName: req.user.name,
@@ -116,8 +132,12 @@ router.post("/", verifyJWT, requireRole("customer"), async (req, res, next) => {
       createdAt: now,
       updatedAt: now,
     };
-    const result = await getCollection("bookings").insertOne(doc);
-    const created = await getCollection("bookings").findOne({ _id: result.insertedId });
+    const result = await getCollection<BookingDoc>("bookings").insertOne(doc);
+    const created = await getCollection<BookingDoc>("bookings").findOne({ _id: result.insertedId });
+    if (!created) {
+      res.status(404).json({ error: "Not found", message: "Booking not found." });
+      return;
+    }
     res.status(201).json({ booking: await attachService(created) });
   } catch (err) {
     next(err);
@@ -125,10 +145,14 @@ router.post("/", verifyJWT, requireRole("customer"), async (req, res, next) => {
 });
 
 /** GET /api/bookings/my — the customer's own bookings. */
-router.get("/my", verifyJWT, requireRole("customer"), async (req, res, next) => {
+router.get("/my", verifyJWT, requireRole("customer"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
-    const bookings = await getCollection("bookings")
+    if (!req.user) {
+      res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+      return;
+    }
+    const bookings = await getCollection<BookingDoc>("bookings")
       .find({ customerId: req.user.id })
       .sort({ createdAt: -1 })
       .toArray();
@@ -141,10 +165,14 @@ router.get("/my", verifyJWT, requireRole("customer"), async (req, res, next) => 
 });
 
 /** GET /api/vendor/bookings — only the vendor's own bookings. */
-vendorRouter.get("/bookings", verifyJWT, requireRole("vendor"), async (req, res, next) => {
+vendorRouter.get("/bookings", verifyJWT, requireRole("vendor"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
-    const bookings = await getCollection("bookings")
+    if (!req.user) {
+      res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+      return;
+    }
+    const bookings = await getCollection<BookingDoc>("bookings")
       .find({ vendorId: req.user.id })
       .sort({ createdAt: -1 })
       .toArray();
@@ -156,18 +184,18 @@ vendorRouter.get("/bookings", verifyJWT, requireRole("vendor"), async (req, res,
   }
 });
 
-async function loadOwnedVendorBooking(req, res) {
+async function loadOwnedVendorBooking(req: Request, res: Response): Promise<BookingDoc | null> {
   const id = toObjectId(req.params.id);
   if (!id) {
     res.status(404).json({ error: "Not found", message: "Booking not found." });
     return null;
   }
-  const booking = await getCollection("bookings").findOne({ _id: id });
+  const booking = await getCollection<BookingDoc>("bookings").findOne({ _id: id });
   if (!booking) {
     res.status(404).json({ error: "Not found", message: "Booking not found." });
     return null;
   }
-  if (booking.vendorId !== req.user.id) {
+  if (!req.user || booking.vendorId !== req.user.id) {
     res.status(403).json({
       error: "Forbidden",
       message: "You can only manage your own bookings.",
@@ -177,7 +205,7 @@ async function loadOwnedVendorBooking(req, res) {
   return booking;
 }
 
-function requirePending(booking, res) {
+function requirePending(booking: BookingDoc, res: Response): boolean {
   if (booking.status !== "pending") {
     res.status(409).json({
       error: "Conflict",
@@ -188,17 +216,18 @@ function requirePending(booking, res) {
   return true;
 }
 
-async function setBookingStatus(booking, status) {
-  await getCollection("bookings").updateOne(
+async function setBookingStatus(booking: BookingDoc, status: BookingStatus): Promise<Record<string, unknown>> {
+  await getCollection<BookingDoc>("bookings").updateOne(
     { _id: booking._id },
     { $set: { status, updatedAt: new Date() } },
   );
-  const updated = await getCollection("bookings").findOne({ _id: booking._id });
+  const updated = await getCollection<BookingDoc>("bookings").findOne({ _id: booking._id });
+  if (!updated) throw new Error("Booking not found after update.");
   return attachService(updated);
 }
 
 /** PATCH /api/bookings/:id/accept — vendor, pending only, one decision. */
-router.patch("/:id/accept", verifyJWT, requireRole("vendor"), async (req, res, next) => {
+router.patch("/:id/accept", verifyJWT, requireRole("vendor"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const booking = await loadOwnedVendorBooking(req, res);
@@ -211,7 +240,7 @@ router.patch("/:id/accept", verifyJWT, requireRole("vendor"), async (req, res, n
 });
 
 /** PATCH /api/bookings/:id/reject — vendor, pending only, one decision. */
-router.patch("/:id/reject", verifyJWT, requireRole("vendor"), async (req, res, next) => {
+router.patch("/:id/reject", verifyJWT, requireRole("vendor"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const booking = await loadOwnedVendorBooking(req, res);
@@ -224,22 +253,29 @@ router.patch("/:id/reject", verifyJWT, requireRole("vendor"), async (req, res, n
 });
 
 /** PATCH /api/bookings/:id/cancel — customer, own pending booking only. */
-router.patch("/:id/cancel", verifyJWT, requireRole("customer"), async (req, res, next) => {
+router.patch("/:id/cancel", verifyJWT, requireRole("customer"), async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
+    if (!req.user) {
+      res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+      return;
+    }
     const id = toObjectId(req.params.id);
     if (!id) {
-      return res.status(404).json({ error: "Not found", message: "Booking not found." });
+      res.status(404).json({ error: "Not found", message: "Booking not found." });
+      return;
     }
-    const booking = await getCollection("bookings").findOne({ _id: id });
+    const booking = await getCollection<BookingDoc>("bookings").findOne({ _id: id });
     if (!booking) {
-      return res.status(404).json({ error: "Not found", message: "Booking not found." });
+      res.status(404).json({ error: "Not found", message: "Booking not found." });
+      return;
     }
     if (booking.customerId !== req.user.id) {
-      return res.status(403).json({
+      res.status(403).json({
         error: "Forbidden",
         message: "You can only cancel your own bookings.",
       });
+      return;
     }
     if (!requirePending(booking, res)) return;
     res.json({ booking: await setBookingStatus(booking, "cancelled") });
@@ -248,4 +284,4 @@ router.patch("/:id/cancel", verifyJWT, requireRole("customer"), async (req, res,
   }
 });
 
-module.exports = { router, vendorRouter };
+export { router, vendorRouter };

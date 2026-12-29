@@ -1,17 +1,18 @@
-const express = require("express");
+import express, { type NextFunction, type Request, type Response } from "express";
+import Stripe from "stripe";
 
-const { verifyJWT, requireRole } = require("../middleware/auth");
+import { verifyJWT, requireRole } from "../middleware/auth";
 
 const router = express.Router();
 
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
-const PREMIUM_PRICE_USD = Number.parseInt(process.env.STRIPE_PREMIUM_PRICE_USD, 10) || 49;
+const CLIENT_URL: string = process.env.CLIENT_URL || "http://localhost:3000";
+const PREMIUM_PRICE_USD: number =
+  Number.parseInt(process.env.STRIPE_PREMIUM_PRICE_USD || "", 10) || 49;
 const PREMIUM_AMOUNT_CENTS = PREMIUM_PRICE_USD * 100;
 
-function getStripe() {
+function getStripe(): Stripe | null {
   if (!process.env.STRIPE_SECRET_KEY) return null;
-  // Require lazily so the server can start without Stripe configured.
-  const Stripe = require("stripe");
+  // Created lazily so the server can start without Stripe configured.
   return new Stripe(process.env.STRIPE_SECRET_KEY);
 }
 
@@ -25,14 +26,19 @@ router.post(
   "/create-checkout-session",
   verifyJWT,
   requireRole("vendor"),
-  async (req, res, next) => {
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const stripe = getStripe();
       if (!stripe) {
-        return res.status(503).json({
+        res.status(503).json({
           error: "Payments unavailable",
           message: "Stripe is not configured on this server (STRIPE_SECRET_KEY missing).",
         });
+        return;
+      }
+      if (!req.user) {
+        res.status(401).json({ error: "Unauthorized", message: "Sign in first." });
+        return;
       }
 
       const session = await stripe.checkout.sessions.create({
@@ -64,4 +70,4 @@ router.post(
   },
 );
 
-module.exports = router;
+export default router;

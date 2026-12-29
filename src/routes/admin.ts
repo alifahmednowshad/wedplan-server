@@ -1,15 +1,17 @@
-const express = require("express");
+import express, { type NextFunction, type Request, type Response } from "express";
 
-const { getCollection, isDbConnected } = require("../db");
-const { verifyJWT, requireRole } = require("../middleware/auth");
-const { toObjectId, escapeRegex, parseLimit } = require("../utils");
+import { getCollection, isDbConnected } from "../db";
+import { verifyJWT, requireRole } from "../middleware/auth";
+import { toObjectId, escapeRegex, parseLimit } from "../utils";
+import type { ServiceDoc, ServiceStatus, TransactionDoc, UserDoc } from "../types";
+import type { Filter } from "mongodb";
 
 const router = express.Router();
 
 // Every admin route requires a signed-in admin.
 router.use(verifyJWT, requireRole("admin"));
 
-function requireDb(req, res) {
+function requireDb(req: Request, res: Response): boolean {
   if (!isDbConnected()) {
     res.status(503).json({
       error: "Database unavailable",
@@ -20,9 +22,9 @@ function requireDb(req, res) {
   return true;
 }
 
-function presentUser(user) {
+function presentUser(user: UserDoc): Record<string, unknown> {
   return {
-    _id: user._id.toString(),
+    _id: user._id ? user._id.toString() : "",
     name: user.name,
     email: user.email,
     image: user.image || null,
@@ -35,9 +37,9 @@ function presentUser(user) {
   };
 }
 
-function presentService(service) {
+function presentService(service: ServiceDoc): Record<string, unknown> {
   return {
-    _id: service._id.toString(),
+    _id: service._id ? service._id.toString() : "",
     serviceName: service.serviceName,
     category: service.category,
     description: service.description || "",
@@ -52,9 +54,9 @@ function presentService(service) {
   };
 }
 
-function presentTransaction(tx) {
+function presentTransaction(tx: TransactionDoc): Record<string, unknown> {
   return {
-    _id: tx._id.toString(),
+    _id: tx._id ? tx._id.toString() : "",
     vendorId: tx.vendorId,
     plan: tx.plan,
     amount: tx.amount,
@@ -67,12 +69,12 @@ function presentTransaction(tx) {
 }
 
 /** GET /api/admin/stats — dashboard totals. */
-router.get("/stats", async (req, res, next) => {
+router.get("/stats", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
-    const users = getCollection("users");
-    const services = getCollection("services");
-    const transactions = getCollection("transactions");
+    const users = getCollection<UserDoc>("users");
+    const services = getCollection<ServiceDoc>("services");
+    const transactions = getCollection<TransactionDoc>("transactions");
 
     const [
       totalUsers,
@@ -91,7 +93,7 @@ router.get("/stats", async (req, res, next) => {
     ]);
 
     const revenue = await transactions
-      .aggregate([
+      .aggregate<{ total: number }>([
         { $match: { status: "completed" } },
         { $group: { _id: null, total: { $sum: "$amount" } } },
       ])
@@ -112,36 +114,36 @@ router.get("/stats", async (req, res, next) => {
 });
 
 /** GET /api/admin/users — search by name/email, filter by role. */
-router.get("/users", async (req, res, next) => {
+router.get("/users", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const { search, role } = req.query;
     const limit = parseLimit(req.query.limit, 50, 100);
-    const filter = {};
+    const filter: Filter<UserDoc> = {};
     if (search) {
-      const rx = { $regex: escapeRegex(search), $options: "i" };
+      const rx = { $regex: escapeRegex(String(search)), $options: "i" };
       filter.$or = [{ name: rx }, { email: rx }];
     }
-    if (role) filter.role = role;
-    const users = await getCollection("users")
+    if (role) filter.role = String(role) as UserDoc["role"];
+    const users = await getCollection<UserDoc>("users")
       .find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
       .toArray();
-    const total = await getCollection("users").countDocuments(filter);
+    const total = await getCollection<UserDoc>("users").countDocuments(filter);
     res.json({ users: users.map(presentUser), total });
   } catch (err) {
     next(err);
   }
 });
 
-async function loadUser(req, res) {
+async function loadUser(req: Request, res: Response): Promise<UserDoc | null> {
   const id = toObjectId(req.params.id);
   if (!id) {
     res.status(404).json({ error: "Not found", message: "User not found." });
     return null;
   }
-  const user = await getCollection("users").findOne({ _id: id });
+  const user = await getCollection<UserDoc>("users").findOne({ _id: id });
   if (!user) {
     res.status(404).json({ error: "Not found", message: "User not found." });
     return null;
@@ -150,19 +152,24 @@ async function loadUser(req, res) {
 }
 
 /** PATCH /api/admin/users/:id/block — an admin cannot block themselves. */
-router.patch("/users/:id/block", async (req, res, next) => {
+router.patch("/users/:id/block", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const user = await loadUser(req, res);
     if (!user) return;
-    if (user._id.toString() === req.user.id) {
-      return res.status(400).json({ error: "Validation error", message: "You cannot block your own account." });
+    if (req.user && user._id && user._id.toString() === req.user.id) {
+      res.status(400).json({ error: "Validation error", message: "You cannot block your own account." });
+      return;
     }
-    await getCollection("users").updateOne(
+    await getCollection<UserDoc>("users").updateOne(
       { _id: user._id },
       { $set: { isBlocked: true, updatedAt: new Date() } },
     );
-    const updated = await getCollection("users").findOne({ _id: user._id });
+    const updated = await getCollection<UserDoc>("users").findOne({ _id: user._id });
+    if (!updated) {
+      res.status(404).json({ error: "Not found", message: "User not found." });
+      return;
+    }
     res.json({ user: presentUser(updated) });
   } catch (err) {
     next(err);
@@ -170,16 +177,20 @@ router.patch("/users/:id/block", async (req, res, next) => {
 });
 
 /** PATCH /api/admin/users/:id/unblock */
-router.patch("/users/:id/unblock", async (req, res, next) => {
+router.patch("/users/:id/unblock", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const user = await loadUser(req, res);
     if (!user) return;
-    await getCollection("users").updateOne(
+    await getCollection<UserDoc>("users").updateOne(
       { _id: user._id },
       { $set: { isBlocked: false, updatedAt: new Date() } },
     );
-    const updated = await getCollection("users").findOne({ _id: user._id });
+    const updated = await getCollection<UserDoc>("users").findOne({ _id: user._id });
+    if (!updated) {
+      res.status(404).json({ error: "Not found", message: "User not found." });
+      return;
+    }
     res.json({ user: presentUser(updated) });
   } catch (err) {
     next(err);
@@ -187,36 +198,36 @@ router.patch("/users/:id/unblock", async (req, res, next) => {
 });
 
 /** GET /api/admin/services — search by name, filter by status/category. */
-router.get("/services", async (req, res, next) => {
+router.get("/services", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const { search, status, category } = req.query;
     const limit = parseLimit(req.query.limit, 50, 100);
-    const filter = {};
+    const filter: Filter<ServiceDoc> = {};
     if (search) {
-      filter.serviceName = { $regex: escapeRegex(search), $options: "i" };
+      filter.serviceName = { $regex: escapeRegex(String(search)), $options: "i" };
     }
-    if (status) filter.status = status;
-    if (category) filter.category = category;
-    const services = await getCollection("services")
+    if (status) filter.status = String(status) as ServiceStatus;
+    if (category) filter.category = String(category);
+    const services = await getCollection<ServiceDoc>("services")
       .find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
       .toArray();
-    const total = await getCollection("services").countDocuments(filter);
+    const total = await getCollection<ServiceDoc>("services").countDocuments(filter);
     res.json({ services: services.map(presentService), total });
   } catch (err) {
     next(err);
   }
 });
 
-async function loadService(req, res) {
+async function loadService(req: Request, res: Response): Promise<ServiceDoc | null> {
   const id = toObjectId(req.params.id);
   if (!id) {
     res.status(404).json({ error: "Not found", message: "Service not found." });
     return null;
   }
-  const service = await getCollection("services").findOne({ _id: id });
+  const service = await getCollection<ServiceDoc>("services").findOne({ _id: id });
   if (!service) {
     res.status(404).json({ error: "Not found", message: "Service not found." });
     return null;
@@ -224,19 +235,23 @@ async function loadService(req, res) {
   return service;
 }
 
-async function setServiceStatus(req, res, status) {
+async function setServiceStatus(req: Request, res: Response, status: ServiceStatus): Promise<void> {
   const service = await loadService(req, res);
   if (!service) return;
-  await getCollection("services").updateOne(
+  await getCollection<ServiceDoc>("services").updateOne(
     { _id: service._id },
     { $set: { status, updatedAt: new Date() } },
   );
-  const updated = await getCollection("services").findOne({ _id: service._id });
+  const updated = await getCollection<ServiceDoc>("services").findOne({ _id: service._id });
+  if (!updated) {
+    res.status(404).json({ error: "Not found", message: "Service not found." });
+    return;
+  }
   res.json({ service: presentService(updated) });
 }
 
 /** PATCH /api/admin/services/:id/approve */
-router.patch("/services/:id/approve", async (req, res, next) => {
+router.patch("/services/:id/approve", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     await setServiceStatus(req, res, "approved");
@@ -246,7 +261,7 @@ router.patch("/services/:id/approve", async (req, res, next) => {
 });
 
 /** PATCH /api/admin/services/:id/reject */
-router.patch("/services/:id/reject", async (req, res, next) => {
+router.patch("/services/:id/reject", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     await setServiceStatus(req, res, "rejected");
@@ -256,12 +271,12 @@ router.patch("/services/:id/reject", async (req, res, next) => {
 });
 
 /** DELETE /api/admin/services/:id — remove an inappropriate service. */
-router.delete("/services/:id", async (req, res, next) => {
+router.delete("/services/:id", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const service = await loadService(req, res);
     if (!service) return;
-    await getCollection("services").deleteOne({ _id: service._id });
+    await getCollection<ServiceDoc>("services").deleteOne({ _id: service._id });
     res.json({ message: "Service deleted." });
   } catch (err) {
     next(err);
@@ -274,20 +289,20 @@ router.delete("/services/:id", async (req, res, next) => {
  * transaction's status by hand. A payment becomes successful only through
  * the verified Stripe webhook.
  */
-router.get("/transactions", async (req, res, next) => {
+router.get("/transactions", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!requireDb(req, res)) return;
     const limit = parseLimit(req.query.limit, 50, 100);
-    const transactions = await getCollection("transactions")
+    const transactions = await getCollection<TransactionDoc>("transactions")
       .find({})
       .sort({ createdAt: -1 })
       .limit(limit)
       .toArray();
-    const total = await getCollection("transactions").countDocuments({});
+    const total = await getCollection<TransactionDoc>("transactions").countDocuments({});
     res.json({ transactions: transactions.map(presentTransaction), total });
   } catch (err) {
     next(err);
   }
 });
 
-module.exports = router;
+export default router;
