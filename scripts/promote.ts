@@ -1,16 +1,18 @@
-require("dotenv").config();
+import "dotenv/config";
 
-const { connectDb, getCollection, closeDb } = require("../src/db");
+import { connectDb, getCollection, closeDb } from "../src/db";
+import type { UserDoc } from "../src/types";
 
 /**
  * Promote any existing user to admin.
  *
- * Usage: node scripts/promote.js <email>
+ * Usage: npm run promote -- <email>
+ *   (or: npx tsx scripts/promote.ts <email>)
  */
-async function main() {
+async function main(): Promise<void> {
   const email = process.argv[2];
   if (!email) {
-    console.error("Usage: node scripts/promote.js <email>");
+    console.error("Usage: npm run promote -- <email>");
     process.exit(1);
   }
 
@@ -20,7 +22,7 @@ async function main() {
     process.exit(1);
   }
 
-  const users = getCollection("users");
+  const users = getCollection<UserDoc>("users");
   const user = await users.findOne({ email });
   if (!user) {
     console.error(`[promote] No user found with email ${email}.`);
@@ -36,4 +38,4 @@ async function main() {
   await closeDb();
 }
 
-main();
+void main();

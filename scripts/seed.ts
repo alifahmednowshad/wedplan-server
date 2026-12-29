@@ -1,10 +1,12 @@
-require("dotenv").config();
+import "dotenv/config";
 
-const { connectDb, getCollection, closeDb } = require("../src/db");
-const { auth } = require("../src/auth");
+import { connectDb, getCollection, closeDb } from "../src/db";
+import { toObjectId } from "../src/utils";
+import { auth } from "../src/auth";
+import type { UserDoc } from "../src/types";
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@wedplan.com";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "Admin123";
+const ADMIN_EMAIL: string = process.env.ADMIN_EMAIL || "admin@wedplan.com";
+const ADMIN_PASSWORD: string = process.env.ADMIN_PASSWORD || "Admin123";
 
 /**
  * Seed the admin account.
@@ -15,14 +17,14 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "Admin123";
  * Usage: npm run seed
  *   ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run seed
  */
-async function main() {
+async function main(): Promise<void> {
   const ok = await connectDb();
   if (!ok) {
     console.error("[seed] Cannot seed: the database is not connected. Check MONGODB_URI.");
     process.exit(1);
   }
 
-  const users = getCollection("users");
+  const users = getCollection<UserDoc>("users");
   const existing = await users.findOne({ email: ADMIN_EMAIL });
 
   if (existing) {
@@ -50,17 +52,21 @@ async function main() {
     if (!result || !result.user) {
       throw new Error("signUpEmail did not return a user.");
     }
+    const newUserId = toObjectId(result.user.id);
+    if (!newUserId) {
+      throw new Error("signUpEmail returned an invalid user id.");
+    }
     await users.updateOne(
-      { _id: result.user.id },
+      { _id: newUserId },
       { $set: { role: "admin", updatedAt: new Date() } },
     );
     console.log(`[seed] Admin account created: ${ADMIN_EMAIL}`);
   } catch (err) {
-    console.error("[seed] Failed to create admin:", err.message);
+    console.error("[seed] Failed to create admin:", (err as Error).message);
     process.exitCode = 1;
   } finally {
     await closeDb();
   }
 }
 
-main();
+void main();

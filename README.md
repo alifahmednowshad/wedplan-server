@@ -31,7 +31,7 @@ a separate repository.
 
 ## Tech Stack
 
-- Node.js, Express 5
+- Node.js, TypeScript (strict mode), Express 5
 - MongoDB (native driver, no ODM)
 - Better Auth (email + password, Google OAuth)
 - JSON Web Tokens (`jsonwebtoken`)
@@ -43,11 +43,20 @@ a separate repository.
 ```bash
 npm install
 cp .env.example .env   # fill in your own values (see below)
-npm run seed           # create the admin account
-npm run dev            # start with watch mode (http://localhost:5000)
+npm run seed           # create the admin account (runs via tsx, no build needed)
+npm run dev            # start with watch mode via tsx (http://localhost:5000)
 ```
 
-Production start: `npm start`.
+Build and production start:
+
+```bash
+npm run build          # compiles TypeScript to dist/
+npm start              # runs the built output: node dist/src/index.js
+```
+
+Seed and promote also work from the built output after `npm run build`:
+`node dist/scripts/seed.js` and `node dist/scripts/promote.js <email>`.
+To make any existing user an admin without building: `npm run promote -- <email>`.
 
 > The server starts even without MongoDB or Stripe configured:
 > `GET /api/health` reports `"status": "degraded"` and `"db":
@@ -158,7 +167,7 @@ After `npm run seed`:
 - **Email:** `admin@wedplan.com`
 - **Password:** `Admin123`
 
-To make any existing user an admin: `node scripts/promote.js <email>`.
+To make any existing user an admin: `npm run promote -- <email>`.
 
 ## Links
 
