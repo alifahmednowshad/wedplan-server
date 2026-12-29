@@ -1,10 +1,10 @@
-const { betterAuth } = require("better-auth");
-const { mongodbAdapter } = require("better-auth/adapters/mongodb");
-const { getDb } = require("./db");
+import { betterAuth } from "better-auth";
+import { mongodbAdapter } from "better-auth/adapters/mongodb";
+import { getDb } from "./db";
 
-const PORT = Number.parseInt(process.env.PORT, 10) || 5000;
-const SERVER_URL = process.env.SERVER_URL || `http://localhost:${PORT}`;
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
+const PORT: number = Number.parseInt(process.env.PORT || "", 10) || 5000;
+const SERVER_URL: string = process.env.SERVER_URL || `http://localhost:${PORT}`;
+const CLIENT_URL: string = process.env.CLIENT_URL || "http://localhost:3000";
 
 if (!process.env.BETTER_AUTH_SECRET) {
   console.warn(
@@ -13,7 +13,7 @@ if (!process.env.BETTER_AUTH_SECRET) {
 }
 
 // Google sign-in is enabled only when both credentials are configured.
-const socialProviders = {};
+const socialProviders: { google?: { clientId: string; clientSecret: string } } = {};
 if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
   socialProviders.google = {
     clientId: process.env.GOOGLE_CLIENT_ID,
@@ -74,7 +74,10 @@ const auth = betterAuth({
       create: {
         // Public registration can never create an admin. Anyone who sends
         // role=admin is silently downgraded to customer.
-        before: async (user) => {
+        // NOTE: the hook's user type comes from Better Auth internals and
+        // does not expose the additional `role` field, so it is typed
+        // loosely here; the downgrade logic itself is fully preserved.
+        before: async (user: { role?: string } & Record<string, unknown>) => {
           if (user.role === "admin") {
             return { data: { ...user, role: "customer" } };
           }
@@ -85,4 +88,4 @@ const auth = betterAuth({
   },
 });
 
-module.exports = { auth };
+export { auth };
