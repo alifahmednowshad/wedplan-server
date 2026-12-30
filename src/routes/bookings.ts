@@ -81,7 +81,11 @@ router.post("/", verifyJWT, requireRole("customer"), async (req: Request, res: R
     }
     const normalizedDate = normalizeDate(eventDate);
     if (!normalizedDate) {
-      res.status(400).json({ error: "Validation error", message: "eventDate is required (YYYY-MM-DD)." });
+      res.status(400).json({ error: "Validation error", message: "eventDate is required and must be a real date (YYYY-MM-DD)." });
+      return;
+    }
+    if (normalizedDate < new Date().toISOString().slice(0, 10)) {
+      res.status(400).json({ error: "Validation error", message: "Event date cannot be in the past." });
       return;
     }
     if (!eventLocation || typeof eventLocation !== "string" || !eventLocation.trim()) {
@@ -132,8 +136,23 @@ router.post("/", verifyJWT, requireRole("customer"), async (req: Request, res: R
       createdAt: now,
       updatedAt: now,
     };
-    const result = await getCollection<BookingDoc>("bookings").insertOne(doc);
-    const created = await getCollection<BookingDoc>("bookings").findOne({ _id: result.insertedId });
+    let insertedId: NonNullable<BookingDoc["_id"]>;
+    try {
+      const result = await getCollection<BookingDoc>("bookings").insertOne(doc);
+      insertedId = result.insertedId;
+    } catch (insertError) {
+      // The unique partial index is the final guard against simultaneous
+      // requests that both passed the earlier availability check.
+      if ((insertError as { code?: number }).code === 11000) {
+        res.status(409).json({
+          error: "Conflict",
+          message: "This service already has an active booking on that date.",
+        });
+        return;
+      }
+      throw insertError;
+    }
+    const created = await getCollection<BookingDoc>("bookings").findOne({ _id: insertedId });
     if (!created) {
       res.status(404).json({ error: "Not found", message: "Booking not found." });
       return;
@@ -216,11 +235,14 @@ function requirePending(booking: BookingDoc, res: Response): boolean {
   return true;
 }
 
-async function setBookingStatus(booking: BookingDoc, status: BookingStatus): Promise<Record<string, unknown>> {
-  await getCollection<BookingDoc>("bookings").updateOne(
-    { _id: booking._id },
+async function setBookingStatus(booking: BookingDoc, status: BookingStatus): Promise<Record<string, unknown> | null> {
+  // The pending condition makes the decision atomic: concurrent accept/reject
+  // requests cannot both succeed after the initial read.
+  const result = await getCollection<BookingDoc>("bookings").updateOne(
+    { _id: booking._id, status: "pending" },
     { $set: { status, updatedAt: new Date() } },
   );
+  if (result.modifiedCount === 0) return null;
   const updated = await getCollection<BookingDoc>("bookings").findOne({ _id: booking._id });
   if (!updated) throw new Error("Booking not found after update.");
   return attachService(updated);
@@ -233,7 +255,12 @@ router.patch("/:id/accept", verifyJWT, requireRole("vendor"), async (req: Reques
     const booking = await loadOwnedVendorBooking(req, res);
     if (!booking) return;
     if (!requirePending(booking, res)) return;
-    res.json({ booking: await setBookingStatus(booking, "accepted") });
+    const updated = await setBookingStatus(booking, "accepted");
+    if (!updated) {
+      res.status(409).json({ error: "Conflict", message: "This booking has already been decided." });
+      return;
+    }
+    res.json({ booking: updated });
   } catch (err) {
     next(err);
   }
@@ -246,7 +273,12 @@ router.patch("/:id/reject", verifyJWT, requireRole("vendor"), async (req: Reques
     const booking = await loadOwnedVendorBooking(req, res);
     if (!booking) return;
     if (!requirePending(booking, res)) return;
-    res.json({ booking: await setBookingStatus(booking, "rejected") });
+    const updated = await setBookingStatus(booking, "rejected");
+    if (!updated) {
+      res.status(409).json({ error: "Conflict", message: "This booking has already been decided." });
+      return;
+    }
+    res.json({ booking: updated });
   } catch (err) {
     next(err);
   }
@@ -278,7 +310,12 @@ router.patch("/:id/cancel", verifyJWT, requireRole("customer"), async (req: Requ
       return;
     }
     if (!requirePending(booking, res)) return;
-    res.json({ booking: await setBookingStatus(booking, "cancelled") });
+    const updated = await setBookingStatus(booking, "cancelled");
+    if (!updated) {
+      res.status(409).json({ error: "Conflict", message: "This booking has already been decided." });
+      return;
+    }
+    res.json({ booking: updated });
   } catch (err) {
     next(err);
   }

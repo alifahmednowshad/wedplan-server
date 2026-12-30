@@ -51,7 +51,7 @@ function presentService(service: ServiceDoc, vendor?: VendorInfo | null): Record
     isActive: service.isActive,
     vendorId: service.vendorId,
     vendor: vendor
-      ? { name: vendor.name, businessName: vendor.businessName || null }
+      ? { _id: service.vendorId, name: vendor.name, businessName: vendor.businessName || null }
       : undefined,
     createdAt: service.createdAt,
     updatedAt: service.updatedAt,
@@ -198,7 +198,7 @@ router.post("/", verifyJWT, requireRole("vendor"), async (req: Request, res: Res
       return;
     }
     const priceNum = Number(price);
-    if (Number.isNaN(priceNum) || priceNum <= 0) {
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
       res.status(400).json({ error: "Validation error", message: "price must be a positive number." });
       return;
     }
@@ -338,7 +338,7 @@ router.put("/:id", verifyJWT, requireRole("vendor"), async (req: Request, res: R
     }
     if (price !== undefined) {
       const priceNum = Number(price);
-      if (Number.isNaN(priceNum) || priceNum <= 0) {
+      if (!Number.isFinite(priceNum) || priceNum <= 0) {
         res.status(400).json({ error: "Validation error", message: "price must be a positive number." });
         return;
       }
@@ -403,6 +403,25 @@ router.patch("/:id/availability", verifyJWT, requireRole("vendor"), async (req: 
     if (typeof isActive !== "boolean") {
       res.status(400).json({ error: "Validation error", message: "isActive must be a boolean." });
       return;
+    }
+    if (
+      isActive &&
+      !service.isActive &&
+      service.status === "approved" &&
+      req.user.subscriptionPlan !== "premium"
+    ) {
+      const activeCount = await getCollection<ServiceDoc>("services").countDocuments({
+        vendorId: req.user.id,
+        status: "approved",
+        isActive: true,
+      });
+      if (activeCount >= FREE_VENDOR_ACTIVE_LIMIT) {
+        res.status(403).json({
+          error: "Service limit reached",
+          message: `Free plan allows up to ${FREE_VENDOR_ACTIVE_LIMIT} active services. Upgrade to Premium for unlimited services.`,
+        });
+        return;
+      }
     }
     await getCollection<ServiceDoc>("services").updateOne(
       { _id: service._id },

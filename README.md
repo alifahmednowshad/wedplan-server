@@ -70,6 +70,8 @@ To make any existing user an admin without building: `npm run promote -- <email>
 | --- | --- |
 | `PORT` | Port the API listens on (default `5000`) |
 | `MONGODB_URI` | MongoDB connection string |
+| `MONGODB_DB` | Database name (default `wedplan`) |
+| `MONGODB_DNS_SERVERS` | Optional comma-separated DNS servers for SRV lookup issues (e.g. `8.8.8.8,1.1.1.1`) |
 | `CLIENT_URL` | Client origin, used for CORS and Stripe redirects |
 | `SERVER_URL` | Public URL of this server (Better Auth baseURL) |
 | `BETTER_AUTH_SECRET` | Better Auth secret |
@@ -159,6 +161,19 @@ Protected routes use `Authorization: Bearer <JWT>`.
 | PATCH | `/api/admin/services/:id/reject` | Reject a service |
 | DELETE | `/api/admin/services/:id` | Delete a service |
 | GET | `/api/admin/transactions` | Transactions, newest first (read-only) |
+
+## Deployment
+
+Deploy this Express API to a Node.js host such as Render or Railway (the
+Next.js client is deployed separately to Vercel). Configure the environment
+variables above on the hosting provider; do not upload a local `.env` file.
+Use `npm install` during install, `npm run build` as the build command, and
+`npm start` as the start command. Set `CLIENT_URL` to the deployed Vercel
+origin and `SERVER_URL` to the public API origin. Configure the Stripe webhook
+to call `https://YOUR_API_HOST/api/webhooks/stripe` and copy its signing secret
+into `STRIPE_WEBHOOK_SECRET`. If Google sign-in is enabled, add
+`SERVER_URL/api/auth/callback/google` to the Google OAuth authorized redirect
+URIs. Run `npm run seed` once after MongoDB is configured to create the admin.
 
 ## Admin Demo Login
 

@@ -238,6 +238,30 @@ async function loadService(req: Request, res: Response): Promise<ServiceDoc | nu
 async function setServiceStatus(req: Request, res: Response, status: ServiceStatus): Promise<void> {
   const service = await loadService(req, res);
   if (!service) return;
+
+  // Enforce the Free plan cap at approval time as well as creation time.
+  // Pending services do not count toward the three active approved services.
+  if (status === "approved" && service.status !== "approved") {
+    const vendorObjectId = toObjectId(service.vendorId);
+    const vendor = vendorObjectId
+      ? await getCollection<UserDoc>("users").findOne({ _id: vendorObjectId })
+      : null;
+    if (!vendor || (vendor.subscriptionPlan || "free") !== "premium") {
+      const activeCount = await getCollection<ServiceDoc>("services").countDocuments({
+        vendorId: service.vendorId,
+        status: "approved",
+        isActive: true,
+      });
+      if (activeCount >= 3) {
+        res.status(403).json({
+          error: "Service limit reached",
+          message: "This vendor is on the Free plan and already has 3 active services. They must upgrade to Premium before another service can be approved.",
+        });
+        return;
+      }
+    }
+  }
+
   await getCollection<ServiceDoc>("services").updateOne(
     { _id: service._id },
     { $set: { status, updatedAt: new Date() } },
@@ -299,7 +323,22 @@ router.get("/transactions", async (req: Request, res: Response, next: NextFuncti
       .limit(limit)
       .toArray();
     const total = await getCollection<TransactionDoc>("transactions").countDocuments({});
-    res.json({ transactions: transactions.map(presentTransaction), total });
+    const withVendors = await Promise.all(
+      transactions.map(async (transaction) => {
+        const vendorObjectId = toObjectId(transaction.vendorId);
+        const vendor = vendorObjectId
+          ? await getCollection<UserDoc>("users").findOne(
+              { _id: vendorObjectId },
+              { projection: { name: 1, email: 1 } },
+            )
+          : null;
+        return {
+          ...presentTransaction(transaction),
+          vendor: vendor ? { name: vendor.name, email: vendor.email } : null,
+        };
+      }),
+    );
+    res.json({ transactions: withVendors, total });
   } catch (err) {
     next(err);
   }

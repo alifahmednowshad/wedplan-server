@@ -26,9 +26,10 @@ function normalizeDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return null;
-  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00.000Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  return `${m[1]}-${m[2]}-${m[3]}`;
+  const normalized = `${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(`${normalized}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== normalized) return null;
+  return normalized;
 }
 
 export { isValidObjectId, toObjectId, escapeRegex, parseLimit, normalizeDate };
