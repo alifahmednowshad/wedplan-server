@@ -1,4 +1,8 @@
+import { setServers } from "node:dns";
 import { MongoClient, type Collection, type Db, type Document } from "mongodb";
+
+// Use public DNS servers for MongoDB SRV resolution.
+setServers(["8.8.8.8", "1.1.1.1"]);
 
 const MONGODB_URI: string = process.env.MONGODB_URI || "";
 const DB_NAME: string = process.env.MONGODB_DB || "wedplan";
@@ -8,9 +12,15 @@ let db: Db | null = null;
 let connected = false;
 let connectPromise: Promise<boolean> | null = null;
 
+// Create ONE shared MongoClient and ONE database handle.
+// Better Auth and application routes will use the same instance.
+if (MONGODB_URI) {
+  client = new MongoClient(MONGODB_URI);
+  db = client.db(DB_NAME);
+}
+
 /**
- * Connect to MongoDB. Never throws on failure: the server must be able to
- * start (and answer /api/health with "degraded") even without a database.
+ * Connect to MongoDB.
  * Returns true when connected, false otherwise.
  */
 async function connectDb(): Promise<boolean> {
@@ -18,23 +28,29 @@ async function connectDb(): Promise<boolean> {
   if (connectPromise) return connectPromise;
 
   connectPromise = (async (): Promise<boolean> => {
-    if (!MONGODB_URI) {
-      console.warn("[db] MONGODB_URI is not set — running without a database.");
+    if (!MONGODB_URI || !client || !db) {
+      console.warn("[db] MONGODB_URI is not configured.");
       return false;
     }
+
     try {
-      client = new MongoClient(MONGODB_URI);
       await client.connect();
-      db = client.db(DB_NAME);
       await db.command({ ping: 1 });
+
       connected = true;
+
       console.log(`[db] Connected to MongoDB database "${DB_NAME}".`);
+
       return true;
     } catch (err) {
       connected = false;
-      db = null;
+
       console.error("[db] MongoDB connection failed:", (err as Error).message);
-      console.error("[db] Server will keep running; /api/health reports degraded.");
+
+      console.error(
+        "[db] Server will keep running; /api/health reports degraded.",
+      );
+
       return false;
     } finally {
       connectPromise = null;
@@ -44,14 +60,14 @@ async function connectDb(): Promise<boolean> {
   return connectPromise;
 }
 
-/** The database handle. Safe to call before connecting; operations on it
- *  will fail until a connection exists, so routes must check isDbConnected()
- *  (or handle the error) first. */
+/**
+ * Returns the shared MongoDB database handle.
+ */
 function getDb(): Db {
   if (!db) {
-    client = new MongoClient(MONGODB_URI || "mongodb://127.0.0.1:27017/wedplan");
-    db = client.db(DB_NAME);
+    throw new Error("MongoDB is not configured. Set MONGODB_URI in .env");
   }
+
   return db;
 }
 
